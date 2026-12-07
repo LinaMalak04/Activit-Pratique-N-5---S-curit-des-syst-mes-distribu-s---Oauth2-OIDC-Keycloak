@@ -141,7 +141,80 @@ Console : *Realm settings → Tokens* et *Realm settings → Sessions* (ou requ�
 
 ---
 
-## Lancer la partie 1
+## Partie 2 : Architecture micro-services Spring + Angular sécurisée par Keycloak
+
+```
+            (1) login (Authorization Code + PKCE)
+ Angular  ───────────────────────────────────────►  Keycloak (ecom-realm)
+ :4200    ◄─────────────── access token (JWT) ────  :8180
+    │                                                   ▲ clés publiques (JWKS)
+    │ (2) Authorization: Bearer <JWT>                   │
+    ├──────────► inventory-service :8091 ───────────────┤  vérifie signature + iss + exp
+    └──────────► order-service :8092 ───────────────────┘
+                     │ (3) OpenFeign + même JWT (propagation du jeton)
+                     └──────► inventory-service
+```
+
+### Back-end (Spring Boot, Resource Servers)
+- Dépendance `spring-boot-starter-oauth2-resource-server` ; dans `application.properties` :
+  `spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:8180/realms/ecom-realm` (+ `jwk-set-uri`).
+- `SecurityConfig` : API **stateless**, CSRF désactivé, CORS pour `http://localhost:4200`, toute requête doit être authentifiée,
+  `oauth2ResourceServer(jwt)`.
+- `JwtAuthConverter` : Spring ne lit par défaut que le claim `scope` ; ce convertisseur ajoute les rôles de
+  `realm_access.roles` comme *authorities* (`USER`, `ADMIN`) et prend `preferred_username` comme nom.
+- Règles par méthode avec `@EnableMethodSecurity` + `@PreAuthorize` :
+
+| Service | Endpoint | Règle |
+|---|---|---|
+| inventory | `GET /api/products`, `GET /api/products/{id}` | USER |
+| inventory | `POST /api/products`, `DELETE /api/products/{id}` | ADMIN |
+| order | `GET /api/orders` | USER : ses commandes ; ADMIN : toutes |
+| order | `GET /api/orders/{id}` | propriétaire ou ADMIN ; produits récupérés dans inventory via Feign |
+| order | `POST /api/orders` | USER ; prix lu dans inventory via Feign |
+
+- `FeignTokenInterceptor` (order-service) : recopie le JWT de l'utilisateur courant dans l'en-tête `Authorization`
+  des appels Feign vers inventory-service, qui applique donc ses propres règles avec l'identité de l'utilisateur.
+
+Résultats de `partie2/test-api.sh` ([sortie complète](partie2/resultats-test-api.txt)) :
+```
+GET /api/products sans jeton                -> HTTP 401
+GET /api/products avec jeton invalide       -> HTTP 401
+GET /api/products (user1, USER)             -> HTTP 200
+POST /api/products (user1, USER) refusé     -> HTTP 403
+POST /api/products (admin1, ADMIN)          -> HTTP 201
+DELETE /api/products/P05 (user1) refusé     -> HTTP 403
+GET /api/orders/1 (user1, via Feign+jeton)  -> HTTP 200
+GET /api/orders/3 (user1, commande de user2)-> HTTP 403
+user1 voit 3 commande(s), admin1 voit 5 commande(s)
+```
+
+### Front-end (Angular 20 + keycloak-angular)
+- `app.config.ts` : `provideKeycloak({ config: {url, realm: 'ecom-realm', clientId: 'ecom-app'}, initOptions: { onLoad: 'check-sso', pkceMethod: 'S256', silentCheckSsoRedirectUri } })`.
+- `includeBearerTokenInterceptor` : ajoute `Authorization: Bearer <jeton>` **uniquement** aux URL des micro-services (8091, 8092).
+- `withAutoRefreshToken` : le jeton (2 min) est rafraîchi automatiquement avec le refresh token tant que l'utilisateur est actif.
+- `auth.guard.ts` (`createAuthGuard`) : non connecté → page de login Keycloak ; connecté sans le rôle demandé (`data: { role: 'ADMIN' }`) → page « Accès refusé ».
+- Menu adapté aux rôles (lien « Nouveau produit » seulement pour ADMIN), nom et rôles affichés, Login / Logout / Mon compte.
+
+Tests dans le navigateur avec `user1` (USER) puis `admin1` (USER + ADMIN) :
+
+| | |
+|---|---|
+| ![](captures/partie2/01-accueil-non-connecte.png) Non connecté | ![](captures/partie2/02-page-login-keycloak.png) Redirection vers Keycloak |
+| ![](captures/partie2/03-accueil-user1-jeton.png) user1 connecté + JWT décodé | ![](captures/partie2/04-produits-user1.png) Produits (USER) |
+| ![](captures/partie2/05-produits-user1-suppression-403.png) Suppression refusée (403) | ![](captures/partie2/07-commandes-user1.png) user1 ne voit que ses commandes |
+| ![](captures/partie2/08-detail-commande-user1.png) Détail (produits via Feign) | ![](captures/partie2/09-commande-autre-client-403.png) Commande d'un autre client (403) |
+| ![](captures/partie2/10-guard-new-product-user1.png) Guard : route ADMIN | ![](captures/partie2/11-admin1-formulaire-nouveau-produit.png) admin1 : nouveau produit |
+| ![](captures/partie2/12-produits-admin1-apres-ajout.png) Produit ajouté | ![](captures/partie2/13-commandes-admin1.png) admin1 voit toutes les commandes |
+
+---
+
+## Lancer le projet
 1. `start-keycloak.bat` (attendre « Listening on: http://0.0.0.0:8180 »). Console : http://localhost:8180/admin (admin / admin).
-2. La 1re fois : `bash partie1/setup-realm.sh`.
-3. Importer `partie1/TP-Keycloak.postman_collection.json` dans Postman, ou lancer `bash partie1/test-tokens.sh`.
+2. Seulement la 1re fois (ou si la base H2 de Keycloak a été effacée) : `bash partie1/setup-realm.sh`.
+3. Micro-services (JDK 21) :
+   ```
+   cd partie2/inventory-service && mvn spring-boot:run
+   cd partie2/order-service && mvn spring-boot:run
+   ```
+4. Front : `cd partie2/ecom-web-app && npm install && npx ng serve` → http://localhost:4200
+   (comptes : `user1 / 1234`, `admin1 / 1234`).
