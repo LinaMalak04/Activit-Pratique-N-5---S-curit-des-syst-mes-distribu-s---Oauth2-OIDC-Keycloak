@@ -1,0 +1,8 @@
+keycloak-dist/
+jdk17/
+tools/
+**/target/
+**/node_modules/
+**/dist/
+**/.angular/
+*.log

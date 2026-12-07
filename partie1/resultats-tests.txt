@@ -1,0 +1,87 @@
+
+=================== 1. Authentification par mot de passe (user1) ===================
+token_type=Bearer expires_in=300 refresh_expires_in=1800 scope=openid email profile
+
+=================== 2a. Contenu de l'ACCESS TOKEN ===================
+header : {"alg":"RS256","typ":"JWT","kid":"VsSefOwYfJeQ7qeIrdCabWsIbz5_XhtH51DveHNuwmc"}
+payload: {
+  "exp": 1796602412,
+  "iat": 1796602112,
+  "jti": "bad83768-bd2c-40a5-b32c-3aa7a94e0390",
+  "iss": "http://localhost:8180/realms/ecom-realm",
+  "aud": "account",
+  "sub": "046da59d-a53e-4416-a1d2-886cb3c02de6",
+  "typ": "Bearer",
+  "azp": "ecom-client",
+  "session_state": "8c974774-fe31-4620-9790-74b5e69dea43",
+  "acr": "1",
+  "realm_access": {
+    "roles": [
+      "default-roles-ecom-realm",
+      "offline_access",
+      "uma_authorization",
+      "USER"
+    ]
+  },
+  "resource_access": {
+    "account": {
+      "roles": [
+        "manage-account",
+        "manage-account-links",
+        "view-profile"
+      ]
+    }
+  },
+  "scope": "openid email profile",
+  "sid": "8c974774-fe31-4620-9790-74b5e69dea43",
+  "email_verified": true,
+  "name": "Lina User1",
+  "preferred_username": "user1",
+  "given_name": "Lina",
+  "family_name": "User1",
+  "email": "user1@ecom.local"
+}
+
+=================== 2b. Contenu du REFRESH TOKEN ===================
+header : {"alg":"HS256","typ":"JWT","kid":"0869aaac-d121-4918-82bb-1c5433f67990"}
+payload: {
+  "exp": 1796603912,
+  "iat": 1796602112,
+  "jti": "eaeca78f-2586-4891-98d1-ee40c2a97a10",
+  "iss": "http://localhost:8180/realms/ecom-realm",
+  "aud": "http://localhost:8180/realms/ecom-realm",
+  "sub": "046da59d-a53e-4416-a1d2-886cb3c02de6",
+  "typ": "Refresh",
+  "azp": "ecom-client",
+  "session_state": "8c974774-fe31-4620-9790-74b5e69dea43",
+  "scope": "openid email profile",
+  "sid": "8c974774-fe31-4620-9790-74b5e69dea43"
+}
+
+=================== 1bis. Mauvais mot de passe ===================
+{"error":"invalid_grant","error_description":"Invalid user credentials"}  -> HTTP 401
+
+=================== 3. Authentification avec le Refresh Token ===================
+Nouvel access token obtenu sans mot de passe : expires_in=300
+  "exp": 1796602413,
+  "iat": 1796602113,
+  "session_state": "8c974774-fe31-4620-9790-74b5e69dea43",
+  "sid": "8c974774-fe31-4620-9790-74b5e69dea43",
+  "preferred_username": "user1",
+
+=================== 4. Authentification avec Client ID et Client Secret (client_credentials) ===================
+champs de la reponse : access_token, expires_in, refresh_expires_in, token_type, not-before-policy, scope
+header : {"alg":"RS256","typ":"JWT","kid":"VsSefOwYfJeQ7qeIrdCabWsIbz5_XhtH51DveHNuwmc"}
+  "typ": "Bearer",
+  "azp": "ecom-client",
+      "USER"
+  "clientId": "ecom-client",
+  "preferred_username": "service-account-ecom-client",
+Avec un mauvais secret :
+{"error":"unauthorized_client","error_description":"Invalid client secret"}  -> HTTP 401
+
+=================== 5. Changer les parametres des tokens ===================
+PUT realm -> HTTP 204
+Apres changement : expires_in=120 refresh_expires_in=600
+1re utilisation du refresh token -> OK
+2e utilisation du MEME refresh token (Revoke Refresh Token actif) -> {"error":"invalid_grant","error_description":"Maximum allowed refresh token reuse exceeded"}  HTTP 400

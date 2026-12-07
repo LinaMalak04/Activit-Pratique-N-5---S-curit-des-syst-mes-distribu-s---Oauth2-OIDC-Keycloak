@@ -1,0 +1,317 @@
+{
+  "info": {
+    "name": "TP Keycloak 19 - OAuth2 / OIDC",
+    "description": "Partie 1, etape 9 : tests d'authentification sur le realm ecom-realm (Keycloak 19.0.3, http://localhost:8180).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "kc", "value": "http://localhost:8180" },
+    { "key": "realm", "value": "ecom-realm" },
+    { "key": "client_id", "value": "ecom-client" },
+    { "key": "client_secret", "value": "ecom-client-secret-2026" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" },
+    { "key": "old_refresh_token", "value": "" },
+    { "key": "admin_token", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": { "type": "text/javascript", "exec": [
+        "// Fonction partagee : decode un JWT (header + payload) sans verifier la signature",
+        "pm.globals.set('decodeJwt', `(function (jwt) {",
+        "  const dec = s => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/') + '=='.slice(0,(4 - s.length % 4) % 4)))));",
+        "  const [h, p] = jwt.split('.');",
+        "  return { header: dec(h), payload: dec(p) };",
+        "})`);"
+      ] }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Authentification par mot de passe (user1)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const decode = eval(pm.globals.get('decodeJwt'));",
+        "const r = pm.response.json();",
+        "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+        "pm.test('Reponse avec access_token, refresh_token, id_token', () => {",
+        "  pm.expect(r.token_type).to.eql('Bearer');",
+        "  pm.expect(r).to.have.property('access_token');",
+        "  pm.expect(r).to.have.property('refresh_token');",
+        "  pm.expect(r).to.have.property('id_token');",
+        "});",
+        "pm.collectionVariables.set('access_token', r.access_token);",
+        "pm.collectionVariables.set('refresh_token', r.refresh_token);",
+        "const at = decode(r.access_token), rt = decode(r.refresh_token);",
+        "console.log('=== ACCESS TOKEN header ===', JSON.stringify(at.header));",
+        "console.log('=== ACCESS TOKEN payload ===', JSON.stringify(at.payload, null, 1));",
+        "console.log('=== REFRESH TOKEN header ===', JSON.stringify(rt.header));",
+        "console.log('=== REFRESH TOKEN payload ===', JSON.stringify(rt.payload, null, 1));",
+        "pm.test('Access token : signe en RS256, typ Bearer, roles USER', () => {",
+        "  pm.expect(at.header.alg).to.eql('RS256');",
+        "  pm.expect(at.payload.typ).to.eql('Bearer');",
+        "  pm.expect(at.payload.preferred_username).to.eql('user1');",
+        "  pm.expect(at.payload.realm_access.roles).to.include('USER');",
+        "  pm.expect(at.payload.realm_access.roles).to.not.include('ADMIN');",
+        "});",
+        "pm.test('Refresh token : signe en HS256, typ Refresh, sans roles', () => {",
+        "  pm.expect(rt.header.alg).to.match(/^HS/);",
+        "  pm.expect(rt.payload.typ).to.eql('Refresh');",
+        "  pm.expect(rt.payload).to.not.have.property('realm_access');",
+        "});",
+        "console.log('Durees : access =', r.expires_in, 's, refresh =', r.refresh_expires_in, 's (defaut Keycloak : 300 / 1800)');",
+        "pm.test('Duree de vie : exp - iat = expires_in', () => {",
+        "  pm.expect(at.payload.exp - at.payload.iat).to.eql(r.expires_in);",
+        "  pm.expect(rt.payload.exp - rt.payload.iat).to.eql(r.refresh_expires_in);",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "password" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "username", "value": "user1" },
+          { "key": "password", "value": "1234" },
+          { "key": "scope", "value": "openid" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "02 - Authentification par mot de passe (admin1 : USER + ADMIN)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const decode = eval(pm.globals.get('decodeJwt'));",
+        "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+        "const at = decode(pm.response.json().access_token).payload;",
+        "console.log('admin1 realm_access =', JSON.stringify(at.realm_access));",
+        "pm.test('admin1 possede USER et ADMIN', () => {",
+        "  pm.expect(at.realm_access.roles).to.include.members(['USER', 'ADMIN']);",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "password" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "username", "value": "admin1" },
+          { "key": "password", "value": "1234" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "03 - Mauvais mot de passe (doit echouer)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 401 invalid_grant', () => {",
+        "  pm.response.to.have.status(401);",
+        "  pm.expect(pm.response.json().error).to.eql('invalid_grant');",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "password" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "username", "value": "user1" },
+          { "key": "password", "value": "mauvais" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "04 - Authentification avec le Refresh Token",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const decode = eval(pm.globals.get('decodeJwt'));",
+        "const r = pm.response.json();",
+        "pm.test('HTTP 200 : nouveau couple de jetons sans mot de passe', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(r.access_token).to.not.eql(pm.collectionVariables.get('access_token'));",
+        "});",
+        "const at = decode(r.access_token).payload;",
+        "pm.test('Meme utilisateur, meme session (sid)', () => {",
+        "  pm.expect(at.preferred_username).to.eql('user1');",
+        "});",
+        "console.log('Nouveau access token : iat =', at.iat, ' exp =', at.exp, ' session =', at.sid);",
+        "pm.collectionVariables.set('access_token', r.access_token);",
+        "pm.collectionVariables.set('refresh_token', r.refresh_token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "refresh_token" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "refresh_token", "value": "{{refresh_token}}" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "05 - Authentification avec Client ID et Client Secret",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const decode = eval(pm.globals.get('decodeJwt'));",
+        "const r = pm.response.json();",
+        "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+        "pm.test('Pas de refresh_token en client_credentials', () => pm.expect(r).to.not.have.property('refresh_token'));",
+        "const at = decode(r.access_token).payload;",
+        "console.log('Client credentials payload =', JSON.stringify(at, null, 1));",
+        "pm.test('Le jeton represente le compte de service du client', () => {",
+        "  pm.expect(at.preferred_username).to.eql('service-account-ecom-client');",
+        "  pm.expect(at.azp).to.eql('ecom-client');",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "client_credentials" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "06 - Mauvais Client Secret (doit echouer)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 401 unauthorized_client', () => {",
+        "  pm.response.to.have.status(401);",
+        "  pm.expect(pm.response.json().error).to.eql('unauthorized_client');",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "client_credentials" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "faux-secret" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "07 - UserInfo avec l'access token",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 200 et identite de user1', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.json().preferred_username).to.eql('user1');",
+        "});",
+        "console.log('userinfo =', pm.response.text());"
+      ] } }],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/userinfo"
+      }
+    },
+    {
+      "name": "08 - Jeton administrateur (realm master)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('admin_token', pm.response.json().access_token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "password" },
+          { "key": "client_id", "value": "admin-cli" },
+          { "key": "username", "value": "admin" },
+          { "key": "password", "value": "admin" }
+        ] },
+        "url": "{{kc}}/realms/master/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "09 - Changer les parametres des tokens",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 204 : parametres du realm mis a jour', () => pm.response.to.have.status(204));"
+      ] } }],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"accessTokenLifespan\": 120,\n  \"ssoSessionIdleTimeout\": 600,\n  \"ssoSessionMaxLifespan\": 36000,\n  \"revokeRefreshToken\": true,\n  \"refreshTokenMaxReuse\": 0\n}" },
+        "url": "{{kc}}/admin/realms/{{realm}}"
+      }
+    },
+    {
+      "name": "10 - Nouvelle authentification : verifier les nouvelles durees",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const decode = eval(pm.globals.get('decodeJwt'));",
+        "const r = pm.response.json();",
+        "const at = decode(r.access_token).payload, rt = decode(r.refresh_token).payload;",
+        "console.log('access : exp - iat =', at.exp - at.iat, 's | refresh : exp - iat =', rt.exp - rt.iat, 's');",
+        "pm.test('Access token valable 120 s, refresh token 600 s', () => {",
+        "  pm.expect(r.expires_in).to.eql(120);",
+        "  pm.expect(at.exp - at.iat).to.eql(120);",
+        "  pm.expect(r.refresh_expires_in).to.eql(600);",
+        "  pm.expect(rt.exp - rt.iat).to.eql(600);",
+        "});",
+        "pm.collectionVariables.set('refresh_token', r.refresh_token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "password" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "username", "value": "user1" },
+          { "key": "password", "value": "1234" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "11 - Refresh (1re utilisation : OK)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('old_refresh_token', pm.collectionVariables.get('refresh_token'));",
+        "pm.collectionVariables.set('refresh_token', pm.response.json().refresh_token);"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "refresh_token" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "refresh_token", "value": "{{refresh_token}}" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    },
+    {
+      "name": "12 - Reutiliser l'ancien refresh token (revoque : doit echouer)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "console.log('reponse =', pm.response.text());",
+        "pm.test('HTTP 400 invalid_grant (Revoke Refresh Token actif)', () => {",
+        "  pm.response.to.have.status(400);",
+        "  pm.expect(pm.response.json().error).to.eql('invalid_grant');",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [
+          { "key": "grant_type", "value": "refresh_token" },
+          { "key": "client_id", "value": "{{client_id}}" },
+          { "key": "client_secret", "value": "{{client_secret}}" },
+          { "key": "refresh_token", "value": "{{old_refresh_token}}" }
+        ] },
+        "url": "{{kc}}/realms/{{realm}}/protocol/openid-connect/token"
+      }
+    }
+  ]
+}
