@@ -1,0 +1,19 @@
+--- inventory-service (8091) ---
+GET /api/products sans jeton                            -> HTTP 401  
+GET /api/products avec jeton invalide                   -> HTTP 401  
+GET /api/products (user1, USER)                         -> HTTP 200  [{"id":"P01","name":"Ordinateur portable","price":8500.0,"quantity":12},{"id":"P02","name":"Imprimante","price
+POST /api/products (user1, USER) refuse                 -> HTTP 403  
+POST /api/products (admin1, ADMIN)                      -> HTTP 201  {"id":"P05","name":"Souris","price":150.0,"quantity":40}
+DELETE /api/products/P05 (user1) refuse                 -> HTTP 403  
+DELETE /api/products/P05 (admin1)                       -> HTTP 204  
+--- order-service (8092) ---
+GET /api/me (user1)                                     -> HTTP 200  {"username":"user1","authorities":["SCOPE_email","SCOPE_profile","USER","default-roles-ecom-realm","offline_ac
+GET /api/orders sans jeton                              -> HTTP 401  
+GET /api/orders (user1 : ses commandes)                 -> HTTP 200  [{"id":1,"date":"2026-12-04","state":"DELIVERED","customerId":"user1","productItems":[{"id":1,"productId":"P01
+GET /api/orders (admin1 : toutes)                       -> HTTP 200  [{"id":1,"date":"2026-12-04","state":"DELIVERED","customerId":"user1","productItems":[{"id":1,"productId":"P01
+GET /api/orders/1 (user1, via Feign + jeton)            -> HTTP 200  {"id":1,"date":"2026-12-04","state":"DELIVERED","customerId":"user1","productItems":[{"id":1,"productId":"P01"
+GET /api/orders/3 (user1, commande de user2)            -> HTTP 403  {"timestamp":"2026-12-07T00:11:33.447+00:00","status":403,"error":"Forbidden","path":"/api/orders/3"}
+POST /api/orders (user1)                                -> HTTP 201  {"id":5,"date":"2026-12-07","state":"CREATED","customerId":"user1","productItems":[{"id":7,"productId":"P04","
+--- nombre de commandes ---
+U1 voit 3 commande(s)
+A1 voit 5 commande(s)
